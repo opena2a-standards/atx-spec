@@ -92,6 +92,9 @@ directly before "signs" or "signed", before it says "not an ATX credential".
 Those words describing anything else ("rejects anything that is not an ATX
 credential") are not the caveat, and neither is a form of "sign" with another
 subject ("checks what you signed") or used as a noun ("a sign of progress").
+Between "signs" and the caveat stand only the object signed and "which is" or
+its like, so "signs real credentials and rejects anything that is not an ATX
+credential" fails: the caveat words there describe what the lab rejects.
 
     python3 scripts/check_pointers.py [--root <tree>]
 
@@ -173,6 +176,29 @@ LAB_CAVEAT = "not an ATX credential"
 # subject: "you signed" and "a sign" are not.
 LAB_SIGNS_RE = re.compile(
     r"\b(?:(?:the\s+)?(?:forge\s+)?lab(?:/forge)?(?:\]\([^)\s]*\))?|it)\s+sign(?:s|ed)\b",
+    re.IGNORECASE,
+)
+# What may stand between the lab's "signs" and the caveat, so that the caveat
+# says what the lab signs: an object of up to eight words, none of them a
+# conjunction, a clause opener, a verb of judging or an -ing form, then a comma,
+# dash, colon, semicolon, parenthesis or space, then "which is", "that is", "it
+# is", "this is", "is" or nothing. After the caveat comes punctuation or the end
+# of the sentence, so "not an ATX credential issuer" is not it. In "signs real
+# credentials and rejects anything that is not an ATX credential" another verb
+# stands between the two, so the caveat words describe what the lab rejects.
+LAB_GAP_STOP = (
+    r"(?:and|or|but|nor|then|yet|while|so|before|after|because|since|when|whenever|if|unless|"
+    r"until|though|although|whereas|rejects?|rejected|refuses?|refused|denies|denied|"
+    r"accepts?|accepted|checks?|checked|verifies|verified|returns?|returned|flags?|flagged|"
+    r"reports?|reported|fails?|failed|says?|said|calls?|called|treats?|treated|labels?|"
+    r"labelled|labeled|marks?|marked|(?!\w*thing\b)\w+ing)"
+)
+LAB_CAVEAT_RE = re.compile(
+    r"(?:\s+(?!" + LAB_GAP_STOP + r"(?![\w'’-]))[^\s,;:()]+){0,8}?"
+    r"(?:\s*[,;:(—–]\s*|\s+-+\s+|\s+)"
+    r"(?:(?:which|that|it|this)\s+(?:is|was)\s+|(?:is|was)\s+)?"
+    + re.escape(LAB_CAVEAT)
+    + r"(?=\s*(?:[,;:.!?)—–]|-+\s|$))",
     re.IGNORECASE,
 )
 HISTORY = {"CHANGELOG.md"}
@@ -351,9 +377,11 @@ def says_lab_signs_no_credential(sentence):
     it is not an ATX credential. The caveat words alone are not the caveat: in
     "rejects anything that is not an ATX credential" they describe something
     else."""
-    caveat = sentence.rfind(LAB_CAVEAT)
-    signs = LAB_SIGNS_RE.search(sentence)
-    return caveat != -1 and signs is not None and signs.start() < caveat
+    if LAB_CAVEAT.lower() not in sentence.lower():
+        return False
+    return any(
+        LAB_CAVEAT_RE.match(sentence, signs.end()) for signs in LAB_SIGNS_RE.finditer(sentence)
+    )
 
 
 def check_lab(root):

@@ -378,6 +378,16 @@ identifier registered in `core.md` §14.
 
 ### Changed
 
+- `scripts/check_pointers.py` passes a sentence naming the forge lab only when its caveat says
+  what the lab signs: between "signs" or "signed" and "not an ATX credential" stand only the
+  object signed, of up to eight words with no conjunction, clause opener, verb of judging or
+  -ing form, then punctuation or a space and "which is", "that is", "it is", "this is", "is" or
+  nothing, and punctuation or the end of the sentence follows the caveat. "The forge lab signs
+  real ATX credentials and rejects anything that is not an ATX credential" passed, because the
+  lab signed something before the caveat words; it now fails as `[lab]`, and so do "signs real
+  credentials; it rejects anything that is not an ATX credential" and "signs a simplified
+  object, not an ATX credential issuer". `scripts/test_pointers.sh` covers these cases and two
+  sentences that pass. (#66)
 - `CONTRIBUTING.md` has a section "License of contributions", which holds its statement that
   contributions are licensed under the Apache License 2.0, formerly a Ground rules item, and a
   section "Sign your work": every commit of a contribution carries a `Signed-off-by:` line by
