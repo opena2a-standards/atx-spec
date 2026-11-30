@@ -404,6 +404,28 @@ expect_fail "the caveat words after something other than the lab signs fail" \
 T="$(lab_tree lab-caveat-sign-noun "The forge lab, a sign of progress, rejects anything that is not an ATX credential.")"
 expect_fail "the caveat words after 'sign' used as a noun fail" "$T" lab "README.md:17"
 
+T="$(lab_tree lab-caveat-after-other-verb "The forge lab signs real ATX credentials and rejects anything that is not an ATX credential.")"
+expect_fail "the caveat words after the lab signs something and then rejects something else fail" \
+    "$T" lab "README.md:17"
+
+T="$(lab_tree lab-caveat-after-clause "The $LAB signs real credentials; it rejects anything that is not an ATX credential.")"
+expect_fail "the caveat words in a later clause about what the lab rejects fail" "$T" lab "README.md:17"
+
+T="$(lab_tree lab-caveat-after-then "The forge lab signs real credentials, then rejects anything that is not an ATX credential.")"
+expect_fail "the caveat words after 'then' and another verb fail" "$T" lab "README.md:17"
+
+T="$(lab_tree lab-caveat-after-ing "The forge lab signs real credentials, rejecting anything that is not an ATX credential.")"
+expect_fail "the caveat words after an -ing verb fail" "$T" lab "README.md:17"
+
+T="$(lab_tree lab-caveat-longer-noun "The forge lab signs a simplified object, not an ATX credential issuer.")"
+expect_fail "the caveat words opening a longer noun phrase fail" "$T" lab "README.md:17"
+
+T="$(lab_tree lab-caveat-what-signs "What the forge lab signs is not an ATX credential.")"
+expect_pass "a sentence saying what the lab signs is not an ATX credential passes" "$T"
+
+T="$(lab_tree lab-caveat-something "The forge lab signs something that is not an ATX credential.")"
+expect_pass "a caveat after 'something that is' passes" "$T"
+
 T="$(lab_tree lab-caveat "The $LAB signs a simplified object, not an ATX credential, so its verdicts are not conformance results.")"
 expect_pass "a sentence naming the lab with the caveat passes" "$T"
 
