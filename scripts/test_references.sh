@@ -130,6 +130,24 @@ printf 'Line one.\nSee opena2a-org/agent-trust-protocol.\n' > "$T/docs/guide.md"
 expect_fail "a Markdown file in a subdirectory is checked" \
     "$T" owner "docs/guide.md:2"
 
+# The same failing line as owner-nested, under a hidden directory at the top of
+# the tree and under one inside docs/. README.md is the one file left to check.
+T="$(new_tree owner-hidden)"
+mkdir -p "$T/.conformance" "$T/docs/.cache"
+printf 'Clean.\n' > "$T/README.md"
+printf 'See opena2a-org/agent-trust-protocol.\n' > "$T/.conformance/README.md"
+printf 'See opena2a-org/agent-trust-protocol.\n' > "$T/docs/.cache/guide.md"
+NAME="a Markdown file under a hidden directory, at any depth, is not checked"
+run_check "$T"
+RC=$?
+if [ "$RC" -ne 0 ]; then
+    not_ok "$NAME" "expected exit 0, got $RC: $(head -c 400 "$OUT" | tr '\n' ' ')"
+elif ! grep -qF "references ok: 1 Markdown file(s) checked" "$OUT"; then
+    not_ok "$NAME" "exit 0 but not 1 file checked: $(head -c 400 "$OUT" | tr '\n' ' ')"
+else
+    ok "$NAME"
+fi
+
 # --- version ----------------------------------------------------------------
 
 T="$(new_tree version-root)"
@@ -186,6 +204,18 @@ expect_fail "naming atcVersion in an earlier sentence does not cover atxVersion"
 T="$(new_tree wire-table)"
 printf '| Member | Note |\n|---|---|\n| atxVersion | read before atcVersion is known |\n' > "$T/core.md"
 expect_fail "atcVersion in another table cell does not cover atxVersion" \
+    "$T" wire-name "core.md:3"
+
+# No full stop ends the first paragraph, so only the blank line keeps its
+# atxVersion apart from the atcVersion of the second.
+T="$(new_tree wire-paragraph)"
+printf 'A verifier reads atxVersion\n\nand the wire member is atcVersion.\n' > "$T/core.md"
+expect_fail "atcVersion in the next paragraph does not cover atxVersion" \
+    "$T" wire-name "core.md:1"
+
+T="$(new_tree wire-paragraph-spaces)"
+printf 'Intro.\n\nA verifier reads atxVersion\n \t\nand the wire member is atcVersion.\n' > "$T/core.md"
+expect_fail "a line of spaces and tabs ends a paragraph as an empty line does" \
     "$T" wire-name "core.md:3"
 
 T="$(new_tree wire-alias)"
