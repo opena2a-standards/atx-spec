@@ -40,10 +40,24 @@ and expected.verifyResult, and fails unless:
 A fixture that cannot be read as JSON fails, as whether it is one of them is not
 known.
 
+Each of the three documents also labels its counts with the suite revision they
+were taken from, as "atx-conformance at `96552f8` (2026-12-08)": a short commit
+and its commit date in UTC. A document with no label fails, as do labels that
+differ. When the suite is a git checkout that holds the labelled commit, the date
+must be that commit's and the commit must ship as many fixtures as the suite
+does. A shallow checkout of a later commit does not hold it; the label is then
+not compared, and the output says so.
+
 This repository does not contain the fixtures, so the suite is supplied by the
 caller:
 
-    python3 scripts/check_conformance_counts.py --suite <path-to-atx-conformance> [--root <tree>]
+    python3 scripts/check_conformance_counts.py --suite <path-to-atx-conformance> [--root <tree>] [--write]
+
+--write first rewrites every stated count and label from the suite's checked-out
+commit, then checks the result. It refuses, and writes nothing, when the suite is
+not a git checkout or its fixtures/ is not the one that commit ships. It does not
+write prose: what a new fixture pins, and which requirements section 12 still
+lists as exercised by no fixture, are edited by hand.
 
 --root names the tree whose README.md, docs/conformance.md and core.md are read
 (default: this repository); scripts/test_conformance_counts.sh uses it on
@@ -59,9 +73,11 @@ otherwise.
 
 import argparse
 import bisect
+import datetime
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -85,6 +101,9 @@ FIXTURES_RE = re.compile(
 OF_PASS_RE = re.compile(r"\b(\d+)\s+of\s+(\d+)\s+PASS\b")
 SUMMARY_RE = re.compile(r"\b(\d+)\s+pass,\s+(\d+)\s+fail\b")
 NEWLINE_RE = re.compile(r"\n")
+
+# The suite revision a document's counts were taken from.
+LABEL_RE = re.compile(r"\batx-conformance at `([0-9a-f]{7,40})` \((\d{4}-\d{2}-\d{2})\)")
 
 # The fixtures the pinned-verdict requirement of core.md section 12 excepts: each
 # pins ACCEPT on an atcVersion 1.1 credential that declares no ML-DSA-65 entry,
@@ -135,15 +154,100 @@ def stated_counts(text):
       "# summary: 18 pass, 0 fail (18 fixtures)"  (the Go reference verifier's last line)
     """
     found = []
+
+    def add(kind, m, group):
+        found.append((kind, int(m.group(group)), m.start(group), m.end(group)))
+
     for m in FIXTURES_RE.finditer(text):
-        found.append(("fixtures", int(m.group(1)), m.start()))
+        add("fixtures", m, 1)
     for m in OF_PASS_RE.finditer(text):
-        found.append(("pass", int(m.group(1)), m.start()))
-        found.append(("of", int(m.group(2)), m.start()))
+        add("pass", m, 1)
+        add("of", m, 2)
     for m in SUMMARY_RE.finditer(text):
-        found.append(("pass", int(m.group(1)), m.start()))
-        found.append(("fail", int(m.group(2)), m.start()))
+        add("pass", m, 1)
+        add("fail", m, 2)
     return found
+
+
+def git(suite, *args):
+    """What git prints for args in the suite, or None when it fails or is not installed."""
+    try:
+        run = subprocess.run(["git", "-C", str(suite), *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def revision(suite, name):
+    """(short commit, UTC commit date, number of fixtures it ships) of the revision name
+    in the suite, or None when the suite is not a git checkout that holds it."""
+    if git(suite, "rev-parse", "--show-prefix") != "":  # not a checkout, or a directory inside another
+        return None
+    commit = git(suite, "rev-parse", "--verify", "--quiet", name + "^{commit}")
+    if not commit:
+        return None
+    short = git(suite, "rev-parse", "--short=7", commit)
+    seconds = git(suite, "show", "-s", "--format=%ct", commit)
+    files = git(suite, "ls-tree", "--name-only", commit, "fixtures/")
+    if not short or not seconds or files is None:
+        return None
+    date = datetime.datetime.fromtimestamp(int(seconds), datetime.timezone.utc).strftime("%Y-%m-%d")
+    return short, date, sum(1 for f in files.splitlines() if f.endswith(".json"))
+
+
+def label_failures(texts, suite, actual):
+    """(failures, summary) for the suite revision each document labels its counts with."""
+    failures = []
+    labels = {}
+    for name, text in texts.items():
+        found = list(LABEL_RE.finditer(text))
+        if not found:
+            failures.append(
+                f"{name} does not say which suite revision its counts are of: no "
+                f"\"atx-conformance at `<commit>` (<YYYY-MM-DD>)\""
+            )
+        newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
+        for m in found:
+            where = f"{name}:{line_of(newlines, m.start())}"
+            labels.setdefault((m.group(1), m.group(2)), []).append(where)
+    if len(labels) > 1:
+        failures.append("the documents label their counts with different suite revisions: " + ", ".join(
+            f"{commit} ({date}) at {', '.join(where)}" for (commit, date), where in labels.items()))
+    notes = []
+    for (commit, date), where in labels.items():
+        held = revision(suite, commit)
+        if held is None:
+            notes.append(f"the suite given does not hold the labelled revision {commit}, so the "
+                         f"label is not compared with it")
+            continue
+        if date != held[1]:
+            failures.append(f"{', '.join(where)} dates {commit} {date} but its commit date is {held[1]}")
+        if held[2] != actual:
+            failures.append(f"{', '.join(where)} labels the counts {commit}, which ships {held[2]} "
+                            f"fixtures, but the suite ships {actual}")
+        notes.append(f"their label, {commit} ({date}), is compared with the suite's history")
+    return failures, "; ".join(notes)
+
+
+def write_counts(root, actual, commit, date):
+    """Rewrite each stated count and revision label in the claim files. A fail count is
+    left alone: one other than 0 is a wrong claim, not a stale measurement."""
+    for name in CLAIM_FILES:
+        path = root / name
+        if not path.exists():  # reported by the check that follows
+            continue
+        old = path.read_bytes().decode("utf-8")
+        edits = [(start, end, str(actual)) for kind, _, start, end in stated_counts(old) if kind != "fail"]
+        for m in LABEL_RE.finditer(old):
+            edits += [(*m.span(1), commit), (*m.span(2), date)]
+        parts, at = [], 0
+        for start, end, value in sorted(edits):
+            parts += [old[at:start], value]
+            at = end
+        new = "".join(parts) + old[at:]
+        if new != old:
+            path.write_bytes(new.encode("utf-8"))
+            print(f"wrote {name}")
 
 
 def section_12_line(lines, anchor):
@@ -278,6 +382,8 @@ def main():
         help="path to a checkout of opena2a-standards/atx-conformance",
     )
     ap.add_argument("--root", default=str(ROOT), help="tree to check (default: this repository)")
+    ap.add_argument("--write", action="store_true",
+                    help="rewrite the stated counts and revision labels from the suite, then check")
     args = ap.parse_args()
     root = pathlib.Path(args.root).resolve()
 
@@ -291,6 +397,18 @@ def main():
     if actual == 0:
         print("suite reports 0 fixtures; refusing to pass vacuously", file=sys.stderr)
         return 1
+
+    if args.write:
+        head = revision(args.suite, "HEAD")
+        if head is None:
+            print(f"{args.suite} is not a git checkout, so there is no revision to label the "
+                  f"counts with; nothing written", file=sys.stderr)
+            return 1
+        if head[2] != actual or git(args.suite, "status", "--porcelain", "--", "fixtures"):
+            print(f"{args.suite}/fixtures is not what its commit {head[0]} ships; nothing written",
+                  file=sys.stderr)
+            return 1
+        write_counts(root, actual, head[0], head[1])
 
     failures = []
     checked = 0
@@ -311,7 +429,7 @@ def main():
             )
             continue
         newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
-        for kind, value, offset in claims:
+        for kind, value, offset, _ in claims:
             checked += 1
             # A run that passes every fixture reports no failures.
             expected = 0 if kind == "fail" else actual
@@ -327,6 +445,9 @@ def main():
                         f"{name}:{line} states {value} ({kind}) but the suite ships {actual}"
                     )
 
+    labels, label_summary = label_failures(texts, args.suite, actual)
+    failures += labels
+
     # A missing core.md is reported above; there is then no section 12 to compare.
     excepted, summary = ([], None)
     if EXCEPT_FILE in texts:
@@ -341,8 +462,10 @@ def main():
         )
         if failures:
             print(
-                f"\natx-conformance ships {actual} fixtures. Update the count in "
-                f"{', '.join(CLAIM_FILES)} and note it in CHANGELOG.md.",
+                f"\natx-conformance ships {actual} fixtures. Run this check with --write to update "
+                f"the counts and revision labels in {', '.join(CLAIM_FILES)}, describe each new "
+                f"fixture there, in core.md section 12 in both the Conformance suite and the "
+                f"Coverage paragraph, and note it in CHANGELOG.md.",
                 file=sys.stderr,
             )
         if excepted:
@@ -356,7 +479,8 @@ def main():
 
     print(
         f"conformance counts match: {actual} fixtures, "
-        f"{checked} stated value(s) checked across {len(CLAIM_FILES)} documents; {summary}"
+        f"{checked} stated value(s) checked across {len(CLAIM_FILES)} documents; "
+        f"{label_summary}; {summary}"
     )
     return 0
 
