@@ -10,6 +10,46 @@ identifier registered in `core.md` §14.
 
 ### Added
 
+- `schemas/conformance-profiles-v1.json` publishes two answer keys for the local verification
+  algorithm of `core.md` §1.3, and §12 gains a Profiles paragraph that names them. The only
+  answer key there was, the verdicts the atx-conformance fixtures pin, conflicted with the
+  current text on every credential it accepts: all 13 fixtures that pin ACCEPT carry an
+  `expiresAt` of `2099-12-31T23:59:59Z` beside an `issuedAt` in 2026, a lifetime past the 604,860
+  seconds of §1.3 step 2, so 45 of the 58 fixtures keep their pinned verdict under that bound
+  alone, and six of the 13 declare `atcVersion` 1.1 with no ML-DSA-65 entry, so 52 of the 58 keep
+  it under the required-suites rule of step 5 alone. That key is now the historical profile,
+  `atx-2026-05`, recorded from the 58 fixtures of atx-conformance 96552f8 and retained unchanged
+  for a verifier of the revision the fixtures cite. The current profile, `atx-2026-12`, is the
+  answer key of §1.3 as it reads: each case carries an `issuedAt` of `2026-12-21T00:00:00Z`, an
+  `expiresAt` within the bound and a verifier clock one day later unless the case is about
+  expiry, each `atcVersion` 1.1 case declares an ML-DSA-65 entry, a revocation list names the
+  agent by `agentDid`, and a rejection carries the category of the first step that rejects, so
+  the four one-authority cases reach step 7 and pin `INSUFFICIENT_SIGNER_AUTHORITIES`. It carries
+  55 of the historical cases and adds `lifetime-at-bound` (604,860 seconds, accepted),
+  `lifetime-beyond-bound` (604,861 seconds, `EXPIRED`) and `v1_1-ed25519-only`
+  (`SIGNATURE_INVALID`). It does not carry the three `v1_1-crl-*` cases that pin
+  `REVOCATION_UNKNOWN`, because step 6 as written names no such outcome: they are named in its
+  `notCarried` list, no verdict is pinned for them, and they stay in the historical profile.
+  The file holds case descriptions and verdicts, no credential and no key; signing fixtures for
+  the current profile is atx-conformance work and not part of this change. The Verifier clock
+  paragraph of §12 says "every shipped fixture" where it said "every current fixture".
+  `docs/conformance.md` points to the two profiles. No requirement of §1.3 changes.
+- `scripts/check_conformance_profiles.py` + `scripts/test_conformance_profiles.sh`: each case of
+  the current profile pins the outcome the check works out for it from the case's `atcVersion`,
+  declared suites, `issuedAt`, `expiresAt`, clock and named fault, taking the first step of §1.3
+  that rejects, or the check fails as `[lifetime]`, `[window]`, `[suites]`, `[fault]` or
+  `[accept]`; a category no step yields, `REVOCATION_UNKNOWN` among them, fails as `[category]`;
+  a file with no historical profile fails as `[historical]`, one without exactly one current
+  profile as `[current]`, a historical case the current profile neither carries nor names in
+  `notCarried` as `[carried]`, bounds that differ from the bound §1.3 step 2 states as `[bound]`,
+  and a §12 Profiles paragraph that does not name the file and each profile as `[unnamed]`. A
+  historical profile is not held to the steps; the check prints how many of its cases keep their
+  pinned verdict under each of the two rules alone. Against the tree at c48266d the check exits 1
+  as `[file]`, there being no profiles file; it passes on this tree. It exits 2 on a usage error,
+  needs only python3 and is not yet run by CI. The test runs 61 cases with bash and python3, one
+  of which takes the historical profile as the current one and finds `[lifetime]` on its 13
+  accepted cases; against the tree at c48266d 6 of them fail, the cases that read the delivered
+  tree.
 - The `schemas` workflow (`.github/workflows/validate.yml`) gains three steps in its existing
   job, which runs on every pull request and push to main. Each step runs one check against the
   tree and then its test: `scripts/check_naming.py` and `scripts/test_naming.sh`,
