@@ -378,6 +378,18 @@ identifier registered in `core.md` §14.
 
 ### Changed
 
+- The stated conformance-suite count follows the suite to **58** fixtures: atx-conformance added
+  `threshold-2of3-required-met` at 3355037. `README.md`, `docs/conformance.md` and §12 stated 57.
+  Each now states 58 and names the suite revision the count is of, atx-conformance at `96552f8`
+  (2026-12-08). Both fixture enumerations describe the added fixture, a credential whose two
+  signatures meet a threshold of two. The Coverage paragraph listed the acceptance of a credential
+  that meets its threshold among the parts of the threshold rule of §1.3 step 5 that no fixture
+  exercises; it now lists two parts and says what the added fixture pins. No rule changes.
+- `scripts/check_conformance_counts.py --write` rewrites each stated count and revision label from
+  the suite's checked-out commit. The check now fails a document with no revision label, labels
+  that differ, and, when the suite checkout holds the labelled commit, a label whose date is not
+  that commit's or whose commit ships another number of fixtures. `scripts/test_conformance_counts.sh`
+  covers both, and that the Coverage paragraph does not list the acceptance the added fixture pins.
 - `scripts/check_pointers.py` passes a sentence naming the forge lab only when its caveat says
   what the lab signs: between "signs" or "signed" and "not an ATX credential" stand only the
   object signed, of up to eight words with no conjunction, clause opener, verb of judging or

@@ -24,8 +24,10 @@ What you can do today: run the reference verifier against the pinned fixtures fr
 git clone https://github.com/opena2a-standards/atx-conformance
 cd atx-conformance/verifiers/go
 go run . ../../fixtures
-# summary: 57 pass, 0 fail (57 fixtures)
+# summary: 58 pass, 0 fail (58 fixtures)
 ```
+
+That summary line is for atx-conformance at `96552f8` (2026-12-08); a later revision may ship more fixtures.
 
 Where it stops today: an ATX is a bearer artifact.
 

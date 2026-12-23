@@ -17,6 +17,10 @@
 # pin ACCEPT on an atcVersion 1.1 credential declaring no ML-DSA-65 entry are the
 # ones its Coverage paragraph names, and fails against one that adds another.
 #
+# The suite revision each document labels its counts with, and --write, which
+# takes the counts and the label from the suite, are tested on scratch suites
+# that are git repositories with a fixed commit date.
+#
 #   bash scripts/test_conformance_counts.sh
 #
 # Set ATX_CONFORMANCE_SUITE to a checkout of opena2a-standards/atx-conformance
@@ -148,14 +152,17 @@ delivered_suite() {  # delivered_suite <n> [<name>] -> path to a scratch suite o
 CORE=$'# Core\n\n## 12. Conformance\n\nThe suite: 5 fixtures (baseline, hybrid).'
 DOCS=$'# Conformance\n\nThe suite ships 5 fixtures.'
 
+# The revision label tree() ends each document with.
+LABEL='The count is of atx-conformance at `0123abc` (2026-01-02).'
+
 # tree <name> <README.md text> [<core.md text> [<docs/conformance.md text>]]
 #   -> path to a scratch tree
 tree() {
     local t="$TMP/$1"
     mkdir -p "$t/docs"
-    printf '%s\n' "$2" > "$t/README.md"
-    printf '%s\n' "${3-$CORE}" > "$t/core.md"
-    printf '%s\n' "${4-$DOCS}" > "$t/docs/conformance.md"
+    printf '%s\n' "$2" "" "$LABEL" > "$t/README.md"
+    printf '%s\n' "${3-$CORE}" "" "$LABEL" > "$t/core.md"
+    printf '%s\n' "${4-$DOCS}" "" "$LABEL" > "$t/docs/conformance.md"
     printf '%s' "$t"
 }
 
@@ -214,6 +221,19 @@ else
     expect_fail "the delivered core.md fails against a suite that ships a fixture pinning ACCEPT on an atcVersion 1.1 credential with no ML-DSA-65 entry that its Coverage paragraph does not name" \
         "$REPO" "$(delivered_suite "$STATED" v1_1-unnamed-ed25519-only)" \
         "core.md:$COVERAGE_LINE does not name v1_1-unnamed-ed25519-only among the fixtures the pinned-verdict requirement excepts"
+fi
+
+# One paragraph of section 12 said a fixture pins the acceptance of a credential
+# that meets its threshold while the other listed it as exercised by no fixture.
+COVERAGE="$(sed -n "${COVERAGE_LINE:-1}p" "$REPO/core.md")"
+if printf '%s' "$COVERAGE" | grep -qF 'acceptance of a credential that meets its threshold'; then
+    not_ok "the Coverage paragraph does not list the acceptance a threshold fixture pins as exercised by none" \
+        "core.md:$COVERAGE_LINE lists the acceptance of a credential that meets its threshold"
+elif ! printf '%s' "$COVERAGE" | grep -qF 'The `threshold-2of3-required-met` fixture pins the acceptance'; then
+    not_ok "the Coverage paragraph does not list the acceptance a threshold fixture pins as exercised by none" \
+        "core.md:$COVERAGE_LINE does not say what threshold-2of3-required-met pins"
+else
+    ok "the Coverage paragraph does not list the acceptance a threshold fixture pins as exercised by none"
 fi
 
 if [ -n "${ATX_CONFORMANCE_SUITE-}" ]; then
@@ -394,6 +414,89 @@ T="$(xtree x-broken 3 "$(xcore 3 "$SUITE_TWO" "$COVER_TWO")")"
 expect_fail "a fixture that cannot be read as JSON fails, as whether the exception must name it is not known" \
     "$T" "$S" "fixtures/b-1.json cannot be read as JSON"
 
+# --- the suite revision the counts are labelled with, and --write ---------------
+
+commit_suite() {  # commit_suite <dir> <date>: commit all of <dir> at that UTC date
+    git -C "$1" add -A &&
+    GIT_AUTHOR_DATE="$2" GIT_COMMITTER_DATE="$2" git -C "$1" -c user.name=test \
+        -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+        commit -q -m "fixtures"
+}
+
+run_write() {  # run_write <root> <suite>
+    python3 -B "$REPO/scripts/check_conformance_counts.py" --root "$1" --suite "$2" --write > "$OUT" 2>&1
+}
+
+G="$TMP/git-suite"
+mkdir -p "$G/fixtures"
+git -C "$G" init -q
+for i in 1 2 3 4 5; do printf '{}\n' > "$G/fixtures/f-$i.json"; done
+# 23:30 at -05:00 is the next day in UTC, the day the label states.
+commit_suite "$G" "2026-03-04T23:30:00-05:00"
+FIVE="$(git -C "$G" rev-parse --short=7 HEAD)"
+LABEL="The count is of atx-conformance at \`$FIVE\` (2026-03-05)."
+README_FIVE=$'# Title\n\n```\n# summary: 5 pass, 0 fail (5 fixtures)\n```\n\nIt has 3 hybrid fixtures.'
+DOCS_FIVE=$'# Conformance\n\nThe suite ships 5 fixtures. Both report 5 of 5 PASS.'
+
+T="$(tree label-ok "$README_FIVE" "$CORE" "$DOCS_FIVE")"
+expect_pass "counts labelled with the revision they are of pass" "$T" "$G" \
+    "their label, $FIVE (2026-03-05), is compared with the suite's history"
+expect_pass "a label the suite given does not hold is reported as not compared" "$T" "$(suite 5)" \
+    "does not hold the labelled revision $FIVE"
+
+T="$(tree label-none "$README_FIVE" "$CORE" "$DOCS_FIVE")"
+printf '%s\n' "$README_FIVE" > "$T/README.md"
+expect_fail "a document that does not label its counts fails" "$T" "$G" \
+    "README.md does not say which suite revision its counts are of"
+
+T="$(tree label-differs "$README_FIVE" "$CORE" "$DOCS_FIVE")"
+sed "s/$FIVE/0123abc/" "$T/core.md" > "$T/core.new" && mv "$T/core.new" "$T/core.md"
+expect_fail "documents labelled with different revisions fail" "$T" "$G" \
+    "the documents label their counts with different suite revisions"
+
+T="$(tree label-date "$README_FIVE" "$CORE" "$DOCS_FIVE")"
+sed 's/2026-03-05/2026-03-04/' "$T/README.md" > "$T/new" && mv "$T/new" "$T/README.md"
+expect_fail "a label whose date is not the commit's UTC date fails" "$T" "$G" \
+    "README.md:9 dates $FIVE 2026-03-04 but its commit date is 2026-03-05"
+
+# The suite ships a sixth fixture.
+T="$(tree write "$README_FIVE" "$CORE" "$DOCS_FIVE")"
+printf '{}\n' > "$G/fixtures/f-6.json"
+cp "$T/README.md" "$TMP/before.md"
+run_write "$T" "$G"
+rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "nothing written" "$OUT" && cmp -s "$T/README.md" "$TMP/before.md"; then
+    ok "--write refuses a suite whose fixtures are not those of its commit"
+else
+    not_ok "--write refuses a suite whose fixtures are not those of its commit" \
+        "exit $rc: $(head -c 400 "$OUT" | tr '\n' ' ')"
+fi
+commit_suite "$G" "2026-04-05T12:00:00+00:00"
+SIX="$(git -C "$G" rev-parse --short=7 HEAD)"
+expect_fail "a count left behind by the suite fails" "$T" "$G" "README.md:4 states 5 (pass)"
+expect_fail "a label left behind by the suite fails" "$T" "$G" \
+    "labels the counts $FIVE, which ships 5 fixtures, but the suite ships 6"
+run_write "$T" "$G"
+rc=$?
+LABEL="The count is of atx-conformance at \`$SIX\` (2026-04-05)."
+W="$(tree written "${README_FIVE//5/6}" "${CORE//5/6}" "${DOCS_FIVE//5/6}")"
+if [ "$rc" -eq 0 ] && diff -r "$W" "$T" > "$TMP/diff.txt"; then
+    ok "--write takes every count and label from the suite's commit and changes nothing else"
+else
+    not_ok "--write takes every count and label from the suite's commit and changes nothing else" \
+        "exit $rc: $(cat "$OUT" "$TMP/diff.txt" 2>/dev/null | head -c 600 | tr '\n' ' ')"
+fi
+expect_pass "the check passes on what --write wrote" "$T" "$G" "conformance counts match: 6 fixtures"
+
+run_write "$T" "$(suite 5)"
+rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "is not a git checkout" "$OUT" && diff -r "$W" "$T" > /dev/null; then
+    ok "--write refuses a suite that has no revision to label the counts with"
+else
+    not_ok "--write refuses a suite that has no revision to label the counts with" \
+        "exit $rc: $(head -c 400 "$OUT" | tr '\n' ' ')"
+fi
+
 # --- vacuous pass -----------------------------------------------------------
 
 T="$(tree no-count $'# Title\n\nNo count here.')"
@@ -417,11 +520,11 @@ with open(sys.argv[1], "a", encoding="utf-8") as f:
 PYEOF
 run_check_within 10 "$T" "$(suite 5)"
 rc=$?
-if [ "$rc" -eq 1 ] && grep -qF "README.md:150002 states 7 (fixtures)" "$OUT"; then
+if [ "$rc" -eq 1 ] && grep -qF "README.md:150004 states 7 (fixtures)" "$OUT"; then
     ok "a 1.65 MB README.md of 150,000 stale counts is checked in time, the last on its own line"
 else
     not_ok "a 1.65 MB README.md of 150,000 stale counts is checked in time, the last on its own line" \
-        "expected exit 1 within 10 s reporting README.md:150002, got $rc: $(head -c 400 "$OUT" | tr '\n' ' ')"
+        "expected exit 1 within 10 s reporting README.md:150004, got $rc: $(head -c 400 "$OUT" | tr '\n' ' ')"
 fi
 
 # --- summary ----------------------------------------------------------------
